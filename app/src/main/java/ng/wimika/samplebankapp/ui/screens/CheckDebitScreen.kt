@@ -57,6 +57,9 @@ import ng.wimika.moneyguard_sdk.services.transactioncheck.models.LatLng
 import ng.wimika.samplebankapp.MoneyGuardClientApp
 import ng.wimika.samplebankapp.loginRepo.StepUpRepository
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+import ng.wimika.samplebankapp.loginRepo.LoginLocationProvider
 import ng.wimika.samplebankapp.MoneyGuardClientApp.Companion.preferenceManager
 import ng.wimika.moneyguard_sdk_commons.types.SpecificRisk
 import ng.wimika.moneyguard_sdk.services.utility.MoneyGuardAppStatus
@@ -398,39 +401,47 @@ fun CheckDebitScreen(
         val sessionToken = preferenceManager?.getMoneyGuardToken() ?: ""
         val transactionCheck = MoneyGuardClientApp.sdkService?.transactionCheck()
         
-        val debitTransaction = DebitTransaction(
-            sourceAccountNumber = data.sourceAccountNumber,
-            destinationAccountNumber = data.destinationAccountNumber,
-            destinationBank = data.destinationBank,
-            destinationBankCode = data.destinationBankCode,
-            memo = data.memo,
-            amount = data.amount
-        )
+        coroutineScope.launch {
+            val observed = try {
+                withTimeoutOrNull(1_000) { LoginLocationProvider(context).current() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { null }
+            val debitTransaction = DebitTransaction(
+                sourceAccountNumber = data.sourceAccountNumber,
+                destinationAccountNumber = data.destinationAccountNumber,
+                destinationBank = data.destinationBank,
+                destinationBankCode = data.destinationBankCode,
+                memo = data.memo,
+                amount = data.amount,
+                location = observed?.takeUnless { it.isMocked }?.let { LatLng(latitude = it.latitude, longitude = it.longitude) }
+            )
 
-        transactionCheck?.checkDebitTransaction(sessionToken, debitTransaction,
-            onSuccess = { result ->
-                if (result.success) {
-                    handleRiskStatus(result)
-                } else {
+            transactionCheck?.checkDebitTransaction(sessionToken, debitTransaction,
+                onSuccess = { result ->
+                    if (result.success) {
+                        handleRiskStatus(result)
+                    } else {
+                        isLoading = false
+                        showAlert = true
+                        alertTitle = "Transaction Failed"
+                        alertMessage = "Transaction check failed. Please try again."
+                        alertButtonText = "OK"
+                        showSecondaryButton = false
+                        alertConfirmAction = { showAlert = false }
+                    }
+                },
+                onFailure = {
                     isLoading = false
                     showAlert = true
-                    alertTitle = "Transaction Failed"
-                    alertMessage = "Transaction check failed. Please try again."
+                    alertTitle = "Error"
+                    alertMessage = "Failed to check transaction. Please try again."
                     alertButtonText = "OK"
                     showSecondaryButton = false
                     alertConfirmAction = { showAlert = false }
                 }
-            },
-            onFailure = {
-                isLoading = false
-                showAlert = true
-                alertTitle = "Error"
-                alertMessage = "Failed to check transaction. Please try again."
-                alertButtonText = "OK"
-                showSecondaryButton = false
-                alertConfirmAction = { showAlert = false }
-            }
-        )
+            )
+        }
     }
 
     fun handleCheckDebitClick() {
