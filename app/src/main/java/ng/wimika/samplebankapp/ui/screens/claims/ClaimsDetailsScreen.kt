@@ -219,7 +219,7 @@ fun ClaimsDetailsScreen(
 
 
                     Text(
-                        text = currentClaim.natureOfIncident,
+                        text = currentClaim.natureOfIncident.orEmpty(),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -276,7 +276,7 @@ fun ClaimsDetailsScreen(
 
                     DetailRow(
                         label = "Incident Type",
-                        value = currentClaim.natureOfIncident,
+                        value = currentClaim.natureOfIncident.orEmpty(),
                         icon = Icons.Default.Report
                     )
 

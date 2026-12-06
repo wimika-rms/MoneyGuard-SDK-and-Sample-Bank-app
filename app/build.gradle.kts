@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "ng.wimika.samplebankapp"
-        minSdk = 29
+        minSdk = 26
         targetSdk = 35
         versionCode = 7
         versionName = "1.0.6"
@@ -30,9 +30,30 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
     }
 
+    // Dedicated sample-bank signing key (user ruling 2026-12-06). The keystore and its password
+    // live only in the estate's Secret Manager; the build reads them from the environment:
+    // SAMPLEBANK_KEYSTORE_FILE (PKCS12 path), SAMPLEBANK_KEYSTORE_PASSWORD, SAMPLEBANK_KEY_ALIAS.
+    // Its SHA-256 digest must be registered for partner 101 / this package on the target estate
+    // (PartnerAndroidClients and bank-directory row), or HostAssisted returns caller_not_authorised.
+    // When unset, builds fall back to the machine's debug key (PartnerOnly only).
+    val sampleBankKeystore = providers.environmentVariable("SAMPLEBANK_KEYSTORE_FILE").orNull
+    val sampleBankSigning = sampleBankKeystore?.let { path ->
+        signingConfigs.create("sampleBank") {
+            storeFile = file(path)
+            storeType = "pkcs12"
+            storePassword = providers.environmentVariable("SAMPLEBANK_KEYSTORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("SAMPLEBANK_KEY_ALIAS").orElse("samplebank").get()
+            keyPassword = storePassword
+        }
+    }
+    if (sampleBankSigning == null) {
+        logger.warn("Sample bank: SAMPLEBANK_KEYSTORE_FILE not set; signing with the debug key")
+    }
+
     buildTypes {
         debug {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
+            sampleBankSigning?.let { signingConfig = it }
         }
         release {
             isMinifyEnabled = true
@@ -41,9 +62,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // No release keystore in this repo; debug-sign so local release
-            // builds are installable for testing.
-            signingConfig = signingConfigs.getByName("debug")
+            // No keystore is committed; see the sampleBank signing config above.
+            signingConfig = sampleBankSigning ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {

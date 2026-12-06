@@ -525,7 +525,7 @@ fun ClaimListItem(
             ) {
                 Column {
                     Text(
-                        text = claim.natureOfIncident,
+                        text = claim.natureOfIncident.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface
