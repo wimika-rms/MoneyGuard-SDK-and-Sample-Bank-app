@@ -1,8 +1,52 @@
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+
+val estate = providers.environmentVariable("MG_ENV").orNull
+val pilotConfirmed = providers.environmentVariable("MG_CONFIRM_PILOT").orNull == "yes"
+val sabiUrl = providers.environmentVariable("SABI_BANK_BASE_URL").orNull.orEmpty()
+val apiUrl = providers.environmentVariable("MONEYGUARD_API_BASE_URL").orNull.orEmpty()
+val commonsAar = layout.projectDirectory.file("libs/moneyguard-sdk-commons-release.aar")
+val verifyBankEstate by tasks.registering {
+    inputs.file(commonsAar)
+    doLast {
+        val suffix = when (estate) {
+            "staging" -> "985003625261.us-east1.run.app"
+            "pilot" -> {
+                require(pilotConfirmed) { "Pilot requires MG_CONFIRM_PILOT=yes" }
+                "ivcws2bpua-ue.a.run.app"
+            }
+            else -> error("Set MG_ENV=staging or MG_ENV=pilot for Sample Bank")
+        }
+        require(sabiUrl == "https://moneyguard-sabi-$suffix/" &&
+                apiUrl == "https://moneyguard-api-$suffix/") {
+            "Set SABI_BANK_BASE_URL and MONEYGUARD_API_BASE_URL explicitly for $estate (include trailing slashes)"
+        }
+        // The Partner SDK has a separate compiled origin, independent of the bank URLs.
+        val origins = mutableSetOf<String>()
+        ZipFile(commonsAar.asFile).use { aar ->
+            ZipInputStream(aar.getInputStream(aar.getEntry("classes.jar"))).use { jar ->
+                while (true) {
+                    val entry = jar.nextEntry ?: break
+                    if (entry.name.endsWith("/BuildConfig.class")) {
+                        val bytes = jar.readBytes().toString(Charsets.ISO_8859_1)
+                        Regex("https://[a-zA-Z0-9.-]+").findAll(bytes).forEach { origins.add(it.value) }
+                    }
+                }
+            }
+        }
+        require(origins == setOf(apiUrl.removeSuffix("/"))) {
+            "Partner commons AAR origin missing or inconsistent with $estate. Rebuild the SDK for this estate."
+        }
+        logger.lifecycle("Sample Bank $estate verified against $sabiUrl")
+    }
+}
+tasks.named("preBuild") { dependsOn(verifyBankEstate) }
 
 android {
     namespace = "ng.wimika.samplebankapp"
@@ -17,16 +61,9 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        val sabiBankBaseUrl = providers.environmentVariable("SABI_BANK_BASE_URL")
-            .orElse(providers.gradleProperty("SABI_BANK_BASE_URL"))
-            .orElse("https://moneyguard-sabi-ivcws2bpua-ue.a.run.app/")
-            .get()
-        buildConfigField("String", "SABI_BANK_BASE_URL", "\"$sabiBankBaseUrl\"")
-        val moneyGuardApiBaseUrl = providers.environmentVariable("MONEYGUARD_API_BASE_URL")
-            .orElse(providers.gradleProperty("MONEYGUARD_API_BASE_URL"))
-            .orElse("https://moneyguard-api-ivcws2bpua-ue.a.run.app/")
-            .get()
-        buildConfigField("String", "MONEYGUARD_API_BASE_URL", "\"$moneyGuardApiBaseUrl\"")
+        // Keep IDE sync available. No installable variant may use a fallback origin.
+        buildConfigField("String", "SABI_BANK_BASE_URL", "\"" + sabiUrl + "\"")
+        buildConfigField("String", "MONEYGUARD_API_BASE_URL", "\"" + apiUrl + "\"")
         manifestPlaceholders["usesCleartextTraffic"] = "false"
     }
 
